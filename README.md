@@ -45,7 +45,11 @@ readable by an API 5 Mochy for compatibility. The pack relies on these hooks:
 - `SignInSpec.cookieOrigins` plus validated, declared-origin cookie handoff
   through the bridge (`Wire`, `ModuleSide`, `BridgedModule`) and
   `onSignInHeader("cookie", ...)`; every sign-in/cookie path validates origins
-  and never reads cookies outside declared origins.
+  and never reads cookies outside declared origins. Untrusted sign-in is bound
+  to the pack's approved `assets/mochy-domains.txt` hosts, cannot claim
+  protected built-in hosts or another installed provider's domains, requires
+  explicit origin-set approval in the existing sign-in sheet, and sign-out
+  clears only that provider's origins.
 - `CatalogSourceModule` (`searchCatalog`, `catalogStream`, `catalogBadge`)
   bridged for provider-chip search and stream resolution, including
   `SourceModule.worksSignedOut` for signed-out anonymous playback.
@@ -55,8 +59,13 @@ readable by an API 5 Mochy for compatibility. The pack relies on these hooks:
   exact-host link resolution; `matchTrackId` returns the canonical numeric
   track id for write APIs while `matchTrackLink` keeps the user-facing share
   URL.
+- `ServiceIntegrationModule.contributesExtraHomeShelves` explicit opt-in
+  (default `false`; SoundCloud sets `true`) so extra Home shelves are appended
+  only when this pack is enabled, leaving upstream Home rows unchanged
+  otherwise.
 - Existing generic app wiring for dynamic provider picker entries, account
-  import/resync, two-way sync, and appended Home shelves.
+  import/resync, two-way sync, and appended Home shelves. API 4 standalone
+  modules and legacy packs remain loadable with these API 5 hooks off.
 
 ## Build and test
 
@@ -124,11 +133,14 @@ cookies.
 3. In Mochy open **Settings → Modules → Add module** (the module page's
    existing add/import flow), pick the `.mochypck` file and confirm the community
    pack.
-4. The SoundCloud module appears in the Sources module list **switched off**
-   (`enabledByDefault: false`); turn it on from its page when wanted.
-   Anonymous search/playback works immediately once enabled; sign in from the
-   module page (or from the SoundCloud import provider) to use likes,
-   playlists, history, home shelves and two-way sync.
+ 4. The SoundCloud module appears in the Sources module list **switched off**
+    (`enabledByDefault: false`); turn it on from its page when wanted.
+    Anonymous search/playback works immediately once enabled; sign in from the
+    module page (or from the SoundCloud import provider) to use likes,
+    playlists, history, home shelves and two-way sync. The first external
+    sign-in shows the module's declared origins for explicit approval in the
+    existing sign-in sheet; signing out clears SoundCloud's browser session and
+    revokes that approval.
 5. Nhập nhạc (Import Sync) -> providers lists SoundCloud once the module is
    installed and enabled; sign in there or reuse the signed-in module session.
 

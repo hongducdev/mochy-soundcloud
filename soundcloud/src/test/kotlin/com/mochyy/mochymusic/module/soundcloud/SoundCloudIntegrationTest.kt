@@ -510,7 +510,7 @@ class SoundCloudIntegrationTest {
                     val list = currentTracks.joinToString(",") { "\"$it\"" }
                     HttpResponse(
                         200,
-                        """{"id":12345,"title":"New Mix","user":{"id":1001,"username":"testuser","permalink_url":"https://soundcloud.com/testuser"},"permalink_url":"https://soundcloud.com/testuser/sets/new-mix","tracks":[$list]}""".toByteArray(),
+                        """{"id":12345,"title":"New Mix","track_count":${currentTracks.size},"user":{"id":1001,"username":"testuser","permalink_url":"https://soundcloud.com/testuser"},"permalink_url":"https://soundcloud.com/testuser/sets/new-mix","tracks":[$list]}""".toByteArray(),
                     )
                 }
                 path.startsWith("/playlists/12345?") && request.method == "PUT" -> {
@@ -794,24 +794,64 @@ class SoundCloudIntegrationTest {
                 path.startsWith("/playlists/9102?") && request.method == "GET" ->
                     HttpResponse(
                         200,
-                        """{"id":9102,"title":"Bad Entry","tracks":[{"id":"610000001"},{"title":"no id"}]}""".toByteArray(),
+                        """{"id":9102,"title":"Bad Entry","track_count":2,"tracks":[{"id":"610000001"},{"title":"no id"}]}""".toByteArray(),
                     )
                 path.startsWith("/playlists/9103?") && request.method == "GET" ->
                     HttpResponse(
                         200,
-                        """{"id":9103,"title":"Paged","next_href":"https://api-v2.soundcloud.com/playlists/9103?offset=1","tracks":[{"id":"610000001"}]}""".toByteArray(),
+                        """{"id":9103,"title":"Paged","track_count":1,"next_href":"https://api-v2.soundcloud.com/playlists/9103?offset=1","tracks":[{"id":"610000001"}]}""".toByteArray(),
+                    )
+                path.startsWith("/playlists/9104?") && request.method == "GET" ->
+                    HttpResponse(
+                        200,
+                        """{"id":9104,"title":"Too many tracks","track_count":1,"tracks":[{"id":"610000001"},{"id":"550305384"}]}""".toByteArray(),
+                    )
+                path.startsWith("/playlists/9105?") && request.method == "GET" ->
+                    HttpResponse(
+                        200,
+                        """{"id":9105,"title":"Missing count","tracks":[{"id":"610000001"}]}""".toByteArray(),
                     )
                 path.startsWith("/playlists/") && request.method == "PUT" -> HttpResponse(200, "{}".toByteArray())
                 else -> null
             }
         }
 
-        for (playlistId in listOf("9100", "9101", "9102", "9103")) {
+        for (playlistId in listOf("9100", "9101", "9102", "9103", "9104", "9105")) {
             assertFalse(module.addTracksToPlaylist(playlistId, listOf("700001")))
             assertFalse(module.removeTracksFromPlaylist(playlistId, listOf("610000001")))
         }
         assertTrue(host.requests.none { it.method == "PUT" })
-        assertTrue(host.logs.count { "incomplete tracks; refusing to overwrite" in it } >= 4)
+        assertTrue(host.logs.count { "incomplete tracks; refusing to overwrite" in it } >= 6)
+    }
+
+    @Test
+    fun `playlist writes preserve existing duplicate tracks and avoid adding duplicates`() = runBlocking {
+        var currentTracks = listOf("610000001", "610000001", "550305384")
+        val (module, host) = signedIn { request ->
+            val path = request.url.substringAfter("https://api-v2.soundcloud.com")
+            when {
+                path.startsWith("/playlists/12345?") && request.method == "GET" -> {
+                    val list = currentTracks.joinToString(",") { "\"$it\"" }
+                    HttpResponse(
+                        200,
+                        """{"id":12345,"title":"Duplicates","track_count":${currentTracks.size},"tracks":[$list]}""".toByteArray(),
+                    )
+                }
+                path.startsWith("/playlists/12345?") && request.method == "PUT" -> {
+                    currentTracks = bodyIds(request)
+                    HttpResponse(200, "{}".toByteArray())
+                }
+                else -> null
+            }
+        }
+
+        assertTrue(module.addTracksToPlaylist("12345", listOf("700001", "550305384")))
+        assertEquals(listOf("610000001", "610000001", "550305384", "700001"), currentTracks)
+        assertTrue(module.addTracksToPlaylist("12345", listOf("610000001")))
+        assertEquals(listOf("610000001", "610000001", "550305384", "700001"), currentTracks)
+        assertTrue(module.removeTracksFromPlaylist("12345", listOf("550305384")))
+        assertEquals(listOf("610000001", "610000001", "700001"), currentTracks)
+        assertEquals(3, host.requests.count { it.method == "PUT" })
     }
 
     @Test

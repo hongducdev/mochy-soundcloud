@@ -72,6 +72,8 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
 
     override val worksSignedOut: Boolean = true
 
+    override val contributesExtraHomeShelves: Boolean = true
+
     override val catalogBadge: String = "AAC"
 
     // keep soundcloud among the sources where owners already switch it on; its account page is still reachable from the module page
@@ -712,7 +714,8 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         val add = trackIds.mapNotNull(::cleanNumericId).distinct()
         if (add.isEmpty()) return false
         val existing = currentPlaylistTrackIds(playlistId) ?: return false
-        val merged = (existing + add).distinct()
+        val merged = existing.toMutableList()
+        for (id in add) if (id !in existing) merged += id
         return updatePlaylistTracks(playlistId, merged, "add tracks")
     }
 
@@ -1080,8 +1083,8 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     private fun playlistTrackIds(root: JsonObject): List<String>? {
         val tracks = root["tracks"] as? JsonArray ?: return null
         if (root.string("next_href") != null || root.string("next") != null) return null
-        val declared = root.string("track_count")?.toIntOrNull()
-        if (declared != null && declared > tracks.size) return null
+        val declared = root.string("track_count")?.toIntOrNull() ?: return null
+        if (declared != tracks.size) return null
         val ids = ArrayList<String>(tracks.size)
         for (element in tracks) {
             val raw = when (element) {
