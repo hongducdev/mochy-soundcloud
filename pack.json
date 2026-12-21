@@ -1,0 +1,24 @@
+{
+  "packId": "com.mochyy.pack.soundcloud",
+  "name": "SoundCloud",
+  "version": "1.0.0",
+  "versionCode": 1,
+  "description": "Standalone SoundCloud source and account integration: anonymous search and AAC over HLS, sign-in, likes, playlists, history, home shelves, links and two-way sync.",
+  "author": "hongducdev",
+  "moduleApiVersion": 4,
+  "iconPath": "assets/icon.png",
+  "assetsDir": "pack-assets",
+  "providers": [
+    {
+      "id": "soundcloud",
+      "name": "SoundCloud",
+      "displayName": "SoundCloud",
+      "description": "SoundCloud catalog and account in AAC over HLS with likes, playlists, history, recommendations and links",
+      "entryClass": "com.mochyy.mochymusic.module.soundcloud.SoundCloudModule",
+      "capabilities": ["audio", "search", "playlist", "radio", "account_sync", "integration"],
+      "defaultPriority": 70,
+      "requiresAccount": false,
+      "enabledByDefault": true
+    }
+  ]
+}

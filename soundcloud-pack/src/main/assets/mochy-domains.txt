@@ -1,0 +1,10 @@
+api-v2.soundcloud.com
+api-auth.soundcloud.com
+soundcloud.com
+secure.soundcloud.com
+a-v2.sndcdn.com
+playback.media-streaming.soundcloud.cloud
+cf-hls-media.sndcdn.com
+cf-preview-media.sndcdn.com
+license.media-streaming.soundcloud.cloud
+i1.sndcdn.com
