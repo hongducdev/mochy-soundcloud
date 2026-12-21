@@ -22,8 +22,9 @@ is compiled into the `.mochypck` lives in `soundcloud-pack/`.
 - Vietnamese and English module labels/descriptions selected from the system
   locale; the official square SoundCloud icon is bundled as the pack icon.
 
-Not included: follow/unfollow social actions. Mochy has no existing UI surface
-for them, so this pack does not invent one.
+Not included: follow/unfollow social actions, downloads, offline caching, or
+FairPlay-only / SNIP / Go+ preview-limited streams. Mochy has no existing UI
+surface for follow/unfollow, so this pack does not invent one.
 
 ## Requirements
 
@@ -34,6 +35,22 @@ for them, so this pack does not invent one.
   `-PmochyDir=...` or the `MOCHY_DIR` environment variable. The default is the
   sibling checkout `../Mochy-Music/module-platform` (relative to this
   repository).
+
+## Documentation
+
+- [`docs/RELEASING.md`](docs/RELEASING.md): release signing, version bumps,
+  GitHub release assets and the complete release runbook.
+- [`docs/store/README.md`](docs/store/README.md): Mochy store publication
+  flow, ready-to-paste post text and store artwork.
+- [`docs/PRIVACY_AND_SECURITY.md`](docs/PRIVACY_AND_SECURITY.md): data,
+  allowlisted hosts, token storage and support/contact details.
+- [`CHANGELOG.md`](CHANGELOG.md): 1.0.0 changes and known limitations.
+
+Store status: **not yet submitted or published** to the Mochy module store.
+Artwork and post copy are prepared in `docs/store/`; the GitHub release is
+also not published yet. The configured repository is
+`https://github.com/hongducdev/mochy-soundcloud` (push/release requires owner
+authorization).
 
 ## Required Mochy platform hooks (module API 5)
 
@@ -122,8 +139,11 @@ The debug variant falls back to the machine's Android debug keystore when no
 pack key is configured, which may share Mochy debug's signature and is only
 suitable for local experiments.
 
-Never commit keystores, `signing.properties`, `local.properties`, tokens or
-cookies.
+ Never commit keystores, `signing.properties`, `local.properties`, tokens or
+ cookies.
+
+The full release checklist, key backup rules, certificate fingerprint check
+and GitHub release naming are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Install the pack in Mochy
 
@@ -138,9 +158,10 @@ cookies.
     Anonymous search/playback works immediately once enabled; sign in from the
     module page (or from the SoundCloud import provider) to use likes,
     playlists, history, home shelves and two-way sync. The first external
-    sign-in shows the module's declared origins for explicit approval in the
-    existing sign-in sheet; signing out clears SoundCloud's browser session and
-    revokes that approval.
+    sign-in uses the pack's approved exact hosts from Mochy's existing
+    community-pack install confirmation, bound to this pack id and signer
+    certificate; signing out clears SoundCloud's browser session, and removing
+    the pack revokes its approval.
 5. Nhập nhạc (Import Sync) -> providers lists SoundCloud once the module is
    installed and enabled; sign in there or reuse the signed-in module session.
 

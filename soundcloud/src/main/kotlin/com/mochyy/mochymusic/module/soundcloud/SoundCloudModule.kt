@@ -60,7 +60,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     override val info = ModuleInfo(
         id = Id,
         name = "SoundCloud",
-        version = "1.0",
+        version = "1.0.0",
         description = loc(
             "SoundCloud tracks in AAC over HLS, with account likes, playlists, history, recommendations and links",
             "Nhạc SoundCloud ở định dạng AAC qua HLS, kèm bài đã thích, danh sách phát, lịch sử, gợi ý và liên kết",
