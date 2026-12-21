@@ -5,7 +5,7 @@
   "versionCode": 1,
   "description": "Standalone SoundCloud source and account integration: anonymous search and AAC over HLS, sign-in, likes, playlists, history, home shelves, links and two-way sync.",
   "author": "hongducdev",
-  "moduleApiVersion": 4,
+  "moduleApiVersion": 5,
   "iconPath": "assets/icon.png",
   "assetsDir": "pack-assets",
   "providers": [
@@ -18,7 +18,7 @@
       "capabilities": ["audio", "search", "playlist", "radio", "account_sync", "integration"],
       "defaultPriority": 70,
       "requiresAccount": false,
-      "enabledByDefault": true
+      "enabledByDefault": false
     }
   ]
 }

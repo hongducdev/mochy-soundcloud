@@ -22,6 +22,10 @@ val packKeyAlias = signingValue("SOUNDCLOUD_PACK_KEY_ALIAS")
 val packKeyPassword = signingValue("SOUNDCLOUD_PACK_KEY_PASSWORD")
 val hasPackSigning = packStoreFile != null && File(packStoreFile).isFile &&
     packStorePassword != null && packKeyAlias != null && packKeyPassword != null
+val packSigningProblem = if (hasPackSigning) null else
+    "Release pack signing is not configured. Set SOUNDCLOUD_PACK_STORE_FILE, SOUNDCLOUD_PACK_STORE_PASSWORD, " +
+        "SOUNDCLOUD_PACK_KEY_ALIAS and SOUNDCLOUD_PACK_KEY_PASSWORD in signing.properties, local.properties or the environment. " +
+        "Release builds never fall back to the debug key."
 
 extensions.configure<ApplicationExtension> {
     namespace = "com.mochyy.mochymusic.pack.soundcloud"
@@ -55,7 +59,7 @@ extensions.configure<ApplicationExtension> {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasPackSigning) signingConfigs.getByName("pack") else signingConfigs.getByName("debug")
+            if (hasPackSigning) signingConfig = signingConfigs.getByName("pack")
         }
         debug {
             isMinifyEnabled = false
@@ -91,6 +95,14 @@ dependencies {
     implementation(project(":modules:bridge"))
     implementation(project(":soundcloud"))
     packCompiler(project(":modules:pack"))
+}
+
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "compileMochyPackRelease") {
+        doFirst {
+            packSigningProblem?.let { throw GradleException(it) }
+        }
+    }
 }
 
 fun registerPackTask(variant: String, suffix: String, signedFlag: Boolean) {

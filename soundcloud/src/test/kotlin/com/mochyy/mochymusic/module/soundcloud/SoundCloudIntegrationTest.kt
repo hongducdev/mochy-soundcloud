@@ -758,6 +758,63 @@ class SoundCloudIntegrationTest {
     }
 
     @Test
+    fun `matches a canonical numeric track id for write APIs without changing share links`() = runBlocking {
+        val (module, host) = signedOut { request ->
+            if (request.url.startsWith("https://api-v2.soundcloud.com/search/tracks")) {
+                HttpResponse(200, resource("integration_search_tracks.json").toByteArray())
+            } else null
+        }
+        val id = module.matchTrackId(
+            title = "Eastside",
+            artists = listOf("benny blanco"),
+            album = "Eastside",
+            durationMs = 173_000,
+            isrc = "USUM71809132",
+        )
+        assertEquals("610000001", id)
+        assertEquals(
+            "https://soundcloud.com/benny-blanco/eastside",
+            module.matchTrackLink("Eastside", listOf("benny blanco"), "Eastside", 173_000, "USUM71809132"),
+        )
+        assertTrue(host.requests.isNotEmpty())
+    }
+
+    @Test
+    fun `rejects playlist writes when the playlist fetch is missing or partial`() = runBlocking {
+        val (module, host) = signedIn { request ->
+            val path = request.url.substringAfter("https://api-v2.soundcloud.com")
+            when {
+                path.startsWith("/playlists/9100?") && request.method == "GET" ->
+                    HttpResponse(
+                        200,
+                        """{"id":9100,"title":"Partial","user":{"id":1001,"username":"testuser"},"track_count":3,"tracks":[{"id":"610000001"}]}""".toByteArray(),
+                    )
+                path.startsWith("/playlists/9101?") && request.method == "GET" ->
+                    HttpResponse(200, """{"id":9101,"title":"Missing","tracks":null}""".toByteArray())
+                path.startsWith("/playlists/9102?") && request.method == "GET" ->
+                    HttpResponse(
+                        200,
+                        """{"id":9102,"title":"Bad Entry","tracks":[{"id":"610000001"},{"title":"no id"}]}""".toByteArray(),
+                    )
+                path.startsWith("/playlists/9103?") && request.method == "GET" ->
+                    HttpResponse(
+                        200,
+                        """{"id":9103,"title":"Paged","next_href":"https://api-v2.soundcloud.com/playlists/9103?offset=1","tracks":[{"id":"610000001"}]}""".toByteArray(),
+                    )
+                path.startsWith("/playlists/") && request.method == "PUT" -> HttpResponse(200, "{}".toByteArray())
+                else -> null
+            }
+        }
+
+        for (playlistId in listOf("9100", "9101", "9102", "9103")) {
+            assertFalse(module.addTracksToPlaylist(playlistId, listOf("700001")))
+            assertFalse(module.removeTracksFromPlaylist(playlistId, listOf("610000001")))
+        }
+        assertTrue(host.requests.none { it.method == "PUT" })
+        assertTrue(host.logs.count { "incomplete tracks; refusing to overwrite" in it } >= 4)
+    }
+
+    @Test
     fun `parses jwt expiry safely and treats opaque tokens as unknown`() {
         val (module, _) = signedOut()
         val exp = 1_900_000_000L

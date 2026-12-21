@@ -93,7 +93,13 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         IntegrationCapability.WritePlaylists,
     )
 
-    override val linkHosts: Set<String> = setOf("soundcloud.com", "sndcdn.com", "on.soundcloud.com")
+    override val linkHosts: Set<String> = setOf(
+        "soundcloud.com",
+        "www.soundcloud.com",
+        "m.soundcloud.com",
+        "sndcdn.com",
+        "on.soundcloud.com",
+    )
 
     override val signIn = SignInSpec(
         startUrl = "https://soundcloud.com/signin",
@@ -608,6 +614,25 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         durationMs: Long?,
         isrc: String?,
     ): String? {
+        val track = matchIntegrationTrack(title, artists, album, durationMs, isrc) ?: return null
+        return (track.permalinkUrl ?: shareUrlFor("track", track.catalog.id))?.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun matchTrackId(
+        title: String,
+        artists: List<String>,
+        album: String?,
+        durationMs: Long?,
+        isrc: String?,
+    ): String? = matchIntegrationTrack(title, artists, album, durationMs, isrc)?.catalog?.id?.takeIf { it.isNotBlank() }
+
+    private suspend fun matchIntegrationTrack(
+        title: String,
+        artists: List<String>,
+        album: String?,
+        durationMs: Long?,
+        isrc: String?,
+    ): Track? {
         if (title.isBlank()) return null
         val query = TrackQuery(title = title, artists = artists, album = album, durationMs = durationMs, isrc = isrc)
         for (q in searchQueries(query)) {
@@ -618,10 +643,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
             val ranked = rankedMatches(query, items)
             val best = ranked.firstOrNull { it.track.transcodings.isEmpty() || chooseTranscoding(it.track.transcodings) != null }
                 ?: ranked.firstOrNull()
-            if (best != null) {
-                val url = best.track.permalinkUrl ?: shareUrlFor("track", best.track.catalog.id)
-                if (!url.isNullOrBlank()) return url
-            }
+            if (best != null) return best.track
         }
         return null
     }
@@ -711,7 +733,11 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         val root = fetchJsonObject("playlist ${playlistId}") { client ->
             queryUrl("$PlaylistsUrl/${enc(playlistId)}", listOf("client_id" to client, "representation" to "full"))
         } ?: return null
-        return playlistTrackIds(root)
+        val ids = playlistTrackIds(root)
+        if (ids == null) {
+            host.log("SoundCloud playlist $playlistId returned incomplete tracks; refusing to overwrite")
+        }
+        return ids
     }
 
     private fun updatePlaylistTracks(playlistId: String, ids: List<String>, action: String): Boolean {
@@ -1050,14 +1076,24 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         )
     }
 
-    private fun playlistTrackIds(root: JsonObject): List<String> =
-        (root["tracks"] as? JsonArray).orEmpty().mapNotNull { element ->
-            when (element) {
+    // null when the answer is missing or a partial page, so a write never replaces a playlist from an incomplete list
+    private fun playlistTrackIds(root: JsonObject): List<String>? {
+        val tracks = root["tracks"] as? JsonArray ?: return null
+        if (root.string("next_href") != null || root.string("next") != null) return null
+        val declared = root.string("track_count")?.toIntOrNull()
+        if (declared != null && declared > tracks.size) return null
+        val ids = ArrayList<String>(tracks.size)
+        for (element in tracks) {
+            val raw = when (element) {
                 is JsonObject -> element.string("id")
-                is JsonPrimitive -> element.contentOrNull?.takeIf { it.isNotBlank() }
+                is JsonPrimitive -> element.contentOrNull
                 else -> null
-            }
+            } ?: return null
+            val id = cleanNumericId(raw) ?: return null
+            ids += id
         }
+        return ids
+    }
 
     private fun currentUserId(): String? {
         host.storage.get(KeyUserId)?.takeIf { it.isNotBlank() }?.let { return it }

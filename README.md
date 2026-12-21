@@ -30,9 +30,33 @@ for them, so this pack does not invent one.
 - JDK 21 (Gradle toolchain 21).
 - Android SDK with platform 37 and build-tools 37.0.0.
 - A Mochy checkout that contains `modules/api`, `modules/bridge` and
-  `modules/pack`. Point the build at it with `-PmochyDir=...` or the
-  `MOCHY_DIR` environment variable. The default is the sibling checkout
-  `../Mochy-Music/module-platform` (relative to this repository).
+  `modules/pack` at **module API 5** (or newer). Point the build at it with
+  `-PmochyDir=...` or the `MOCHY_DIR` environment variable. The default is the
+  sibling checkout `../Mochy-Music/module-platform` (relative to this
+  repository).
+
+## Required Mochy platform hooks (module API 5)
+
+`MODULE_API_VERSION` is **5** on both the Mochy runtime and this pack's
+`pack.json` (`moduleApiVersion: 5`). An older Mochy (API 4) rejects the pack
+instead of loading code whose hooks it does not have. API 4 packs remain
+readable by an API 5 Mochy for compatibility. The pack relies on these hooks:
+
+- `SignInSpec.cookieOrigins` plus validated, declared-origin cookie handoff
+  through the bridge (`Wire`, `ModuleSide`, `BridgedModule`) and
+  `onSignInHeader("cookie", ...)`; every sign-in/cookie path validates origins
+  and never reads cookies outside declared origins.
+- `CatalogSourceModule` (`searchCatalog`, `catalogStream`, `catalogBadge`)
+  bridged for provider-chip search and stream resolution, including
+  `SourceModule.worksSignedOut` for signed-out anonymous playback.
+- `ModuleArt.icon` / pack icon assets and localized `ModuleIdentity`
+  description, category, subcategory, and flairs from the module.
+- `ServiceIntegrationModule` library/history/import APIs and `linkHosts` for
+  exact-host link resolution; `matchTrackId` returns the canonical numeric
+  track id for write APIs while `matchTrackLink` keeps the user-facing share
+  URL.
+- Existing generic app wiring for dynamic provider picker entries, account
+  import/resync, two-way sync, and appended Home shelves.
 
 ## Build and test
 
@@ -52,7 +76,13 @@ Outputs:
 - wrapper APK: `soundcloud-pack/build/outputs/apk/release/soundcloud-pack-release.apk`
 - pack: `soundcloud-pack/build/outputs/mochy-soundcloud.mochypck`
 - debug variant: `:soundcloud-pack:compileMochyPackDebug` (same outputs with
-  `-debug` suffix).
+  `-debug` suffix; local development only).
+
+The release `assembleRelease` / `compileMochyPackRelease` tasks **fail** when
+the signing properties below are missing or point to a missing keystore. They
+never silently fall back to the Android debug key. The debug variant still
+works locally without a release key (using the configured pack key when
+present, otherwise the machine debug keystore).
 
 ## Pack signing
 
@@ -77,8 +107,10 @@ SOUNDCLOUD_PACK_KEY_ALIAS=soundcloudpack
 SOUNDCLOUD_PACK_KEY_PASSWORD=...
 ```
 
-If no signing properties are provided, the build falls back to the machine's
-Android debug keystore, which may share Mochy debug's signature and is only
+Release tasks require all four properties above and fail with a clear message
+when they are missing; there is no debug-key fallback for release packaging.
+The debug variant falls back to the machine's Android debug keystore when no
+pack key is configured, which may share Mochy debug's signature and is only
 suitable for local experiments.
 
 Never commit keystores, `signing.properties`, `local.properties`, tokens or
@@ -86,15 +118,16 @@ cookies.
 
 ## Install the pack in Mochy
 
-1. Install the Mochy app build that includes the module platform hooks (or a
-   newer release that ships them).
+1. Install the Mochy app build that includes the module API 5 platform hooks
+   (or a newer release that ships them).
 2. Copy `mochy-soundcloud.mochypck` to the phone.
 3. In Mochy open **Settings → Modules → Add module** (the module page's
    existing add/import flow), pick the `.mochypck` file and confirm the community
    pack.
-4. The SoundCloud module appears in the Sources module list and its page can be
-   opened from there. Anonymous search/playback works immediately; sign in from
-   the module page (or from the SoundCloud import provider) to use likes,
+4. The SoundCloud module appears in the Sources module list **switched off**
+   (`enabledByDefault: false`); turn it on from its page when wanted.
+   Anonymous search/playback works immediately once enabled; sign in from the
+   module page (or from the SoundCloud import provider) to use likes,
    playlists, history, home shelves and two-way sync.
 5. Nhập nhạc (Import Sync) -> providers lists SoundCloud once the module is
    installed and enabled; sign in there or reuse the signed-in module session.
@@ -110,9 +143,10 @@ Mochy reads for community pack network policy).
 - `soundcloud-pack/`: Android wrapper app providing the pack APK, domain list
   and manifest. It compiles against the Mochy sources selected by `mochyDir`.
 - `pack-assets/icon.png`: official square SoundCloud icon used as the pack icon.
-- `pack.json`: pack/provider metadata, capabilities (`audio`, `search`,
-  `playlist`, `radio`, `account_sync`, `integration`), `requiresAccount=false`
-  because anonymous playback works, and `enabledByDefault=true`.
+- `pack.json`: pack/provider metadata at `moduleApiVersion: 5`, capabilities
+  (`audio`, `search`, `playlist`, `radio`, `account_sync`, `integration`),
+  `requiresAccount=false` because anonymous playback works, and
+  `enabledByDefault=false` so installing the pack does not switch it on.
 - `modules/.gitkeep`: placeholder so Gradle accepts the `:modules:*` project
   paths when they are redirected to the Mochy checkout.
 
