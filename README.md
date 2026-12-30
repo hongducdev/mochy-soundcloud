@@ -7,6 +7,7 @@
   </p>
   <p>
     <img src="https://img.shields.io/badge/version-1.0.1-ff5500?style=flat-square" alt="Version 1.0.1" />
+    <a href="https://github.com/hongducdev/mochy-soundcloud/releases"><img src="https://img.shields.io/github/downloads/hongducdev/mochy-soundcloud/total?style=flat-square&color=ff5500" alt="Downloads" /></a>
     <img src="https://img.shields.io/badge/Mochy%20Module%20API-4-1f6feb?style=flat-square" alt="Mochy Module API 4" />
     <img src="https://img.shields.io/badge/audio-AAC%20160%20HLS-2ea043?style=flat-square" alt="AAC 160 HLS" />
     <img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0" />
