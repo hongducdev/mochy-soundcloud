@@ -10,3 +10,4 @@ signing.properties
 *.keystore
 *.jks
 *.p12
+/modules/upstream/

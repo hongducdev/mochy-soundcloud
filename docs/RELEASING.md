@@ -9,9 +9,9 @@ steps below do not push or publish anything.
 
 - JDK 21 (Gradle toolchain 21).
 - Android SDK with platform 37 and build-tools matching the Mochy project.
-- A Mochy checkout at module API 5 or newer containing `modules/api`,
+- A Mochy checkout at module API 4 containing `modules/api`,
   `modules/bridge` and `modules/pack`. Point the build at it with
-  `-PmochyDir=...` or `MOCHY_DIR`; the default is `../Mochy-Music/module-platform`.
+  `-PmochyDir=...` or `MOCHY_DIR`; the default is `modules/upstream` when present, otherwise `../Mochy-Music`.
 - A long-lived community signing keystore stored **outside** this repository.
 - Never commit `signing.properties`, `local.properties`, a keystore, passwords,
   tokens or cookies. `.gitignore` already ignores those files.
@@ -20,10 +20,10 @@ steps below do not push or publish anything.
 
 ```powershell
 # pure module tests against the checkout selected by mochyDir
-.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music\module-platform :soundcloud:test
+.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music :soundcloud:test
 
 # platform module tests too
-.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music\module-platform :modules:api:test :modules:bridge:test
+.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music :modules:api:test :modules:bridge:test
 ```
 
 All tests must pass before a release. The contract/integration tests cover
@@ -85,7 +85,7 @@ Before building a release, update all three together:
   `info.version` to the same semantic version.
 - `CHANGELOG.md`: add the release entry.
 
-Keep `pack.json` `moduleApiVersion` at 5 unless a new platform contract is
+Keep `pack.json` `moduleApiVersion` at 4 unless a new platform contract is
 adopted. Do not change `enabledByDefault` from `false`; installing the pack must
 not turn SoundCloud on without the user switching it on.
 
@@ -93,10 +93,10 @@ not turn SoundCloud on without the user switching it on.
 
 ```powershell
 # release wrapper APK + signed .mochypck
-.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music\module-platform :soundcloud-pack:compileMochyPackRelease
+.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music :soundcloud-pack:compileMochyPackRelease
 
 # optional local debug variant (not for distribution)
-.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music\module-platform :soundcloud-pack:compileMochyPackDebug
+.\gradlew.bat -PmochyDir=G:\Orca_workspace\Mochy-Music :soundcloud-pack:compileMochyPackDebug
 ```
 
 Expected outputs:
@@ -116,7 +116,7 @@ Before uploading, verify the pack with Mochy's compiler/reader:
 
 ```powershell
 # compileMochyPackRelease already self-verifies; optional manual inspect:
-java -cp ..\Mochy-Music\module-platform\modules\pack\build\libs\pack.jar `
+java -cp ..\Mochy-Music\modules\pack\build\libs\pack.jar `
   com.mochyy.mochymusic.pack.PackCli --spec pack.json `
   --apk soundcloud-pack\build\outputs\apk\release\soundcloud-pack-release.apk `
   --out soundcloud-pack\build\outputs\mochy-soundcloud.mochypck --signed
@@ -225,7 +225,7 @@ security change.
 
 ## 10. Troubleshooting
 
-- **Pack rejected:** check `moduleApiVersion` is 5, the pack is signed with the
+- **Pack rejected:** check `moduleApiVersion` is 4, the pack is signed with the
   configured community key, the APK has `assets/mochy-domains.txt`, and the
   build did not fall back to a debug keystore.
 - **Signed-out search empty:** enable SoundCloud in Mochy; check the domain

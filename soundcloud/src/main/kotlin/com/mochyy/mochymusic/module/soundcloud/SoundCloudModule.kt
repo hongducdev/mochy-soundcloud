@@ -1,7 +1,6 @@
 package com.mochyy.mochymusic.module.soundcloud
 
 import com.mochyy.mochymusic.module.AccountState
-import com.mochyy.mochymusic.module.CatalogSourceModule
 import com.mochyy.mochymusic.module.CatalogTrack
 import com.mochyy.mochymusic.module.DiagnosticStep
 import com.mochyy.mochymusic.module.HttpRequest
@@ -15,6 +14,7 @@ import com.mochyy.mochymusic.module.IntegrationShelf
 import com.mochyy.mochymusic.module.IntegrationTrack
 import com.mochyy.mochymusic.module.LicenseServer
 import com.mochyy.mochymusic.module.MatchedTrack
+import com.mochyy.mochymusic.module.ModuleArt
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleHost
 import com.mochyy.mochymusic.module.ModuleIdentity
@@ -54,13 +54,32 @@ import kotlin.math.exp
 private fun loc(english: String, vietnamese: String): String =
     if (java.util.Locale.getDefault().language == "vi") vietnamese else english
 
+/** API 4 activates only ready sources. Keep guest playback separate from account state. */
+class SoundCloudGuestSource : SourceModule, ModuleIdentity, ModuleArt {
+    private val engine = SoundCloudModule()
+    override val info = engine.info.copy(
+        id = "soundcloud_guest",
+        name = "SoundCloud Guest",
+        description = "Play public SoundCloud tracks without signing in",
+    )
+    // Monochrome white cloud on Mochy's dark tile distinguishes Guest from the full orange SoundCloud icon.
+    override val icon: String = "https://a-v2.sndcdn.com/assets/images/sc-icons/win8-2dc974a18a.png"
+    override val category get() = engine.category
+    override val subcategory get() = engine.subcategory
+    override fun attach(host: ModuleHost) = engine.attach(host)
+    override suspend fun resolve(track: TrackQuery, picks: Map<String, String>) =
+        engine.resolve(track, picks)
+    override suspend fun diagnose(track: TrackQuery, picks: Map<String, String>, report: (DiagnosticStep) -> Unit) =
+        engine.diagnose(track, picks, report)
+}
+
 /** soundcloud's catalog and account through the same website api and client id its web player uses; streaming, playlists, likes, history and links, no downloads */
-class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleIdentity {
+class SoundCloudModule : SourceModule, ServiceIntegrationModule, ModuleIdentity {
 
     override val info = ModuleInfo(
         id = Id,
         name = "SoundCloud",
-        version = "1.0.0",
+        version = "1.0.1",
         description = loc(
             "SoundCloud tracks in AAC over HLS, with account likes, playlists, history, recommendations and links",
             "Nhạc SoundCloud ở định dạng AAC qua HLS, kèm bài đã thích, danh sách phát, lịch sử, gợi ý và liên kết",
@@ -69,12 +88,6 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     )
 
     override val adds: Set<ModuleFeature> = setOf(ModuleFeature.AudioSource, ModuleFeature.Integration)
-
-    override val worksSignedOut: Boolean = true
-
-    override val contributesExtraHomeShelves: Boolean = true
-
-    override val catalogBadge: String = "AAC"
 
     // keep soundcloud among the sources where owners already switch it on; its account page is still reachable from the module page
     override val category: String = "sources"
@@ -95,25 +108,17 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         IntegrationCapability.WritePlaylists,
     )
 
-    override val linkHosts: Set<String> = setOf(
-        "soundcloud.com",
-        "www.soundcloud.com",
-        "m.soundcloud.com",
-        "sndcdn.com",
-        "on.soundcloud.com",
-    )
-
     override val signIn = SignInSpec(
         startUrl = "https://soundcloud.com/signin",
         origins = listOf("https://soundcloud.com", "https://secure.soundcloud.com"),
-        sessionOrigins = setOf("https://soundcloud.com"),
+        // API 4 filters both the active page and the request destination against this set.
+        sessionOrigins = setOf("https://soundcloud.com", "https://secure.soundcloud.com", "https://api-v2.soundcloud.com"),
         desktopSite = true,
         title = loc("Sign in to SoundCloud", "Đăng nhập SoundCloud"),
         subtitle = loc(
             "Use your SoundCloud likes, playlists, history and recommendations",
             "Dùng bài đã thích, danh sách phát, lịch sử và gợi ý SoundCloud của bạn",
         ),
-        cookieOrigins = listOf("https://soundcloud.com", "https://secure.soundcloud.com"),
     )
 
     private lateinit var host: ModuleHost
@@ -157,6 +162,39 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     private var activeRefresh: RefreshFlight? = null
     private var sessionGeneration = 0L
 
+    // API 4 strips service IDs from TrackQuery. Remember recent rows without persisting private metadata.
+    private val recentIds = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 1000
+    })
+
+    private fun primaryArtist(artist: String): String =
+        artist.split(ArtistSplitRegex).firstOrNull { it.isNotBlank() }.orEmpty()
+
+    private fun rowKey(title: String, artist: String, durationMs: Long?) =
+        listOf(
+            title.trim().replace(Regex("""\s+"""), " ").lowercase(),
+            artist.trim().replace(Regex("""\s+"""), " ").lowercase(),
+            durationMs?.div(1000),
+        ).joinToString("\u0000")
+
+    private fun rememberRecentId(title: String, artist: String, durationMs: Long?, id: String) {
+        val lead = primaryArtist(artist)
+        if (!id.all(Char::isDigit) || lead.isBlank()) return
+        if (durationMs != null) recentIds[rowKey(title, lead, durationMs)] = id
+        recentIds[rowKey(title, lead, null)] = id
+    }
+
+    private fun lookupRecentId(track: TrackQuery): String? {
+        val lead = primaryArtist(track.artists.firstOrNull().orEmpty())
+        if (lead.isBlank()) return null
+        track.durationMs?.let { dur ->
+            recentIds[rowKey(track.title, lead, dur)]?.let { return it }
+            recentIds[rowKey(track.title, lead, dur + 1000L)]?.let { return it }
+            if (dur >= 1000L) recentIds[rowKey(track.title, lead, dur - 1000L)]?.let { return it }
+        }
+        return recentIds[rowKey(track.title, lead, null)]
+    }
+
     private val selected = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Track>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Track>?) = size > 128
     })
@@ -173,6 +211,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         pendingDataDome = null
         dataDomeMemory = null
         activeRefresh = null
+        recentIds.clear()
         shareUrls.clear()
     }
 
@@ -180,7 +219,13 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         diagnose(track, picks) {}
 
     override suspend fun diagnose(track: TrackQuery, picks: Map<String, String>, report: (DiagnosticStep) -> Unit): ResolveResult {
-        val key = "${track.title}|${track.artists.joinToString(",")}"
+        val key = rowKey(track.title, track.artists.joinToString(","), track.durationMs)
+        lookupRecentId(track)?.let { id ->
+            when (val result = fetchTrack(id)) {
+                is TrackFetch.Ok -> return openTrack(result.track, track, report)
+                is TrackFetch.Failure -> host.log("SoundCloud recent id $id failed (${result.reason}); falling back to search")
+            }
+        }
         val missedAt = misses[key]
         if (missedAt != null && System.currentTimeMillis() - missedAt < MissMemoryMs) {
             report(DiagnosticStep("Find the song", false, "Not on SoundCloud"))
@@ -236,7 +281,12 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         val cleanedTitle = cleanTitleText(track.title)
         val artist = track.artists.firstOrNull().orEmpty().trim()
         val queries = ArrayList<String>()
+        if (track.videoId == null && artist.isNotEmpty() && track.title.startsWith(artist, ignoreCase = true)) queries += track.title
         if (artist.isNotEmpty()) queries += "$artist $titleCore"
+        // SoundCloud uploads often pack artist/mix info around "-" or "|"; keep the full core title before truncating.
+        if (CompoundTitleRegex.containsMatchIn(track.title) && titleCore.isNotEmpty() && titleCore != cleanedTitle) {
+            queries += titleCore
+        }
         if (cleanedTitle.isNotEmpty() && cleanedTitle != titleCore) queries += "$artist $cleanedTitle"
         if (cleanedTitle.isNotEmpty()) queries += cleanedTitle
         return queries
@@ -259,8 +309,8 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     }
 
     private fun reuploadScore(query: TrackQuery, track: Track): Float {
-        val queryRaw = TrackMatcher.foldText(query.title)
-        val candidateRaw = TrackMatcher.foldText(track.catalog.title)
+        val queryRaw = foldMatchText(query.title)
+        val candidateRaw = foldMatchText(track.catalog.title)
         if (versionMarkers(queryRaw) != versionMarkers(candidateRaw)) return 0f
         if (!artistMatches(query, track)) return 0f
         val queryTitle = cleanTitleText(query.title)
@@ -277,13 +327,13 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
 
     private fun artistMatches(query: TrackQuery, track: Track): Boolean {
         val queryArtists = query.artists
-            .flatMap { it.split(Regex("""\s*[,&/+]\s*|\s+(?:feat\.?|ft\.?|featuring|and)\s+""", RegexOption.IGNORE_CASE)) }
-            .map { normalizeWords(TrackMatcher.foldText(it)) }
+            .flatMap { it.split(ArtistSplitRegex) }
+            .map { normalizeWords(foldMatchText(it)) }
             .filter { it.isNotEmpty() }
         if (queryArtists.isEmpty()) return false
-        val uploader = normalizeWords(TrackMatcher.foldText(track.catalog.artist))
-        val metadata = normalizeWords(TrackMatcher.foldText(track.metadataArtist.orEmpty()))
-        val title = normalizeWords(TrackMatcher.foldText(track.catalog.title))
+        val uploader = normalizeWords(foldMatchText(track.catalog.artist))
+        val metadata = normalizeWords(foldMatchText(track.metadataArtist.orEmpty()))
+        val title = normalizeWords(foldMatchText(track.catalog.title))
         return queryArtists.any { artist ->
             containsPhrase(uploader, artist) || containsPhrase(metadata, artist) || containsPhrase(title, artist)
         }
@@ -293,7 +343,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         text == phrase || text.startsWith("$phrase ") || text.endsWith(" $phrase") || text.contains(" $phrase ")
 
     private fun candidateTitleVariants(rawTitle: String): List<String> {
-        val folded = TrackMatcher.foldText(rawTitle)
+        val folded = foldMatchText(rawTitle)
         val pieces = LinkedHashSet<String>()
         for (part in folded.split(Regex("""\s*[|｜]\s*"""))) {
             pieces += part
@@ -303,12 +353,15 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     }
 
     private fun cleanTitleText(raw: String): String {
-        var cleaned = TrackMatcher.foldText(raw)
+        var cleaned = foldMatchText(raw)
         cleaned = cleaned.replace(Regex("""[\(\[（【][^)\]）】]*[)\]）】]"""), " ")
         cleaned = cleaned.replace(Regex("""\s*[|｜].*$"""), " ")
         cleaned = cleaned.replace(Regex("""\s+[-–—]\s+.*$"""), " ")
         return normalizeWords(TrackMatcher.core(cleaned))
     }
+
+    private fun foldMatchText(text: String): String =
+        TrackMatcher.foldText(text).replace('đ', 'd')
 
     private fun normalizeWords(text: String): String =
         text.split(Regex("""[^\p{L}\p{N}]+"""))
@@ -334,7 +387,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         return reuploadScore(query, track).takeIf { it > 0f } ?: exact
     }
 
-    override suspend fun searchCatalog(query: String): List<CatalogTrack> {
+    internal suspend fun searchCatalog(query: String): List<CatalogTrack> {
         val items = when (val result = search(query)) {
             is SearchOutcome.Ok -> result.tracks
             is SearchOutcome.Failure -> throw IOException(result.reason)
@@ -347,7 +400,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
             }
     }
 
-    override suspend fun catalogStream(id: String, track: TrackQuery, picks: Map<String, String>): SourceStream? =
+    internal suspend fun catalogStream(id: String, track: TrackQuery, picks: Map<String, String>): SourceStream? =
         when (val result = catalogResolve(id, track)) {
             is ResolveResult.Found -> result.stream
             is ResolveResult.NotFound -> {
@@ -413,13 +466,23 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         val root = fetchJsonObject("playlist ${playlist.id}") { client ->
             queryUrl("$PlaylistsUrl/${enc(playlist.id)}", listOf("client_id" to client, "representation" to "full"))
         } ?: return emptyList()
-        return integrationTracksFromItems(root["tracks"] as? JsonArray)
+        return integrationTracksFromItems(root["tracks"] as? JsonArray, requirePlayable = false)
     }
 
     private fun likedTracks(limit: Int): List<IntegrationTrack> {
+        val tracks = readLikes(limit, mixed = false)
+        val reported = host.storage.get(KeyLikesCount)?.toIntOrNull() ?: return tracks
+        if (tracks.size >= minOf(limit, reported)) return tracks
+        // The mixed feed can also contain playlist likes. Only take actual track rows.
+        val extra = readLikes(limit, mixed = true)
+        return (tracks + extra).distinctBy { it.id }.take(limit)
+    }
+
+    private fun readLikes(limit: Int, mixed: Boolean): List<IntegrationTrack> {
         if (accountState() !is AccountState.SignedIn) return emptyList()
         val userId = currentUserId() ?: return emptyList()
         val wanted = limit.coerceIn(1, 1000)
+        val feed = if (mixed) "likes" else "track_likes"
         val out = ArrayList<IntegrationTrack>()
         var nextHref: String? = null
         var pages = 0
@@ -431,7 +494,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
                 } else {
                     val pageSize = wanted.coerceAtMost(200)
                     queryUrl(
-                        "$UsersUrl/${enc(userId)}/track_likes",
+                        "$UsersUrl/${enc(userId)}/$feed",
                         listOf("client_id" to client, "limit" to pageSize.toString()),
                     )
                 }
@@ -440,7 +503,10 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
                 is ApiResult.Ok -> {
                     val root = parseJsonObject(res.text) ?: break
                     val items = root["collection"] as? JsonArray ?: break
-                    out += integrationTracksFromItems(items)
+                    val rows = if (mixed) JsonArray(items.filter {
+                        (it as? JsonObject)?.get("track") is JsonObject
+                    }) else items
+                    out += integrationTracksFromItems(rows, requirePlayable = false)
                     if (items.isEmpty()) break
                     // SoundCloud's likes collection pages by an opaque cursor in next_href, not a numeric offset
                     val next = root.string("next_href")?.takeIf { it.startsWith(ApiRoot) && it != currentNext }
@@ -620,7 +686,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         return (track.permalinkUrl ?: shareUrlFor("track", track.catalog.id))?.takeIf { it.isNotBlank() }
     }
 
-    override suspend fun matchTrackId(
+    internal suspend fun matchTrackId(
         title: String,
         artists: List<String>,
         album: String?,
@@ -899,6 +965,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
     }
 
     override fun trimMemory() {
+        recentIds.clear()
         shareUrls.clear()
         misses.clear()
     }
@@ -930,14 +997,14 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         return integrationTracksFromItems(items)
     }
 
-    private fun integrationTracksFromItems(items: JsonArray?): List<IntegrationTrack> {
+    private fun integrationTracksFromItems(items: JsonArray?, requirePlayable: Boolean = true): List<IntegrationTrack> {
         if (items == null) return emptyList()
         val slots = ArrayList<Pair<String, IntegrationTrack?>>()
         items.forEach { element ->
             val wrapper = element as? JsonObject
             val source = (wrapper?.get("track") as? JsonObject) ?: wrapper?.takeIf { it.string("title") != null }
             val id = source?.string("id") ?: wrapper?.string("id") ?: wrapper?.string("track_id") ?: (element as? JsonPrimitive)?.contentOrNull
-            var track = source?.toIntegrationTrack(requirePlayable = true, fallbackId = id)
+            var track = source?.toIntegrationTrack(requirePlayable = requirePlayable, fallbackId = id)
             if (track != null && wrapper != null && source !== wrapper) {
                 timeOf(wrapper, "added_at", "created_at", "played_at", "timestamp")?.let { track = track.copy(addedAtMs = it) }
             }
@@ -948,11 +1015,11 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
                 source?.string("title") == null && slotId != null -> slots += slotId to null
             }
         }
-        val hydrated = hydrateTracksByIds(slots.filter { it.second == null }.map { it.first }.distinct())
+        val hydrated = hydrateTracksByIds(slots.filter { it.second == null }.map { it.first }.distinct(), requirePlayable)
         return slots.mapNotNull { (id, track) -> track ?: hydrated[id] }
     }
 
-    private fun hydrateTracksByIds(ids: List<String>): Map<String, IntegrationTrack> {
+    private fun hydrateTracksByIds(ids: List<String>, requirePlayable: Boolean = true): Map<String, IntegrationTrack> {
         if (ids.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, IntegrationTrack>()
         for (chunk in ids.distinct().chunked(TrackBatch)) {
@@ -968,7 +1035,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
                         else -> null
                     } ?: continue
                     arr.forEach { element ->
-                        val track = (element as? JsonObject)?.toIntegrationTrack(requirePlayable = true)
+                        val track = (element as? JsonObject)?.toIntegrationTrack(requirePlayable = requirePlayable)
                         val id = track?.id
                         if (id != null) out[id] = track
                     }
@@ -995,12 +1062,14 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
                 if (base != null && slug != null) "$base/$slug" else null
             }
         if (permalink != null) shareUrls["track:$id"] = permalink
+        val duration = string("duration")?.toLongOrNull() ?: string("full_duration")?.toLongOrNull()
+        rememberRecentId(title, artist, duration, id)
         return IntegrationTrack(
             id = id,
             title = title,
             artist = artist,
             album = metadata?.string("album_title")?.takeIf { it.isNotBlank() },
-            durationMs = string("duration")?.toLongOrNull() ?: string("full_duration")?.toLongOrNull(),
+            durationMs = duration,
             artworkUrl = artwork,
             shareUrl = permalink,
             isrc = (string("isrc") ?: metadata?.string("isrc"))?.takeIf { it.isNotBlank() },
@@ -1154,6 +1223,12 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
 
     internal fun extractSessionToken(name: String, value: String): String? {
         val key = name.trim().lowercase()
+        if (key == "authorization") {
+            val header = value.trim()
+            val scheme = header.substringBefore(' ')
+            if (!scheme.equals("OAuth", true) && !scheme.equals("Bearer", true)) return null
+            return validSessionToken(header.substringAfter(' ', "").trim())
+        }
         val pairs = when (key) {
             "oauth_token", "auth_token" -> listOf(key to value)
             "cookie", "cookies", "set-cookie", "set-cookie2", "x-set-cookie" -> parseCookiePairs(value)
@@ -1825,7 +1900,12 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
 
     // called from the webview's UI thread: only validate and stash the cookie; verifyAccount does the network check on IO
     override fun onSignInHeader(name: String, value: String, url: String): Boolean {
-        if (!isSoundCloudUrl(url)) return false
+        if (name.trim().equals("authorization", true)) {
+            val uri = runCatching { URI(url) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", true) || uri.port !in listOf(-1, 443) ||
+                uri.userInfo != null || "https://${uri.host?.lowercase()}" !in signIn.sessionOrigins
+            ) return false
+        } else if (!isSoundCloudUrl(url)) return false
         val token = validSessionToken(extractSessionToken(name, value)) ?: return false
         val refreshToken = extractRefreshToken(name, value)
         val dataDome = extractDataDome(name, value)
@@ -1937,6 +2017,7 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
             dataDomeMemory = null
             activeRefresh = null
             AccountStorageKeys.forEach { host.storage.set(it, null) }
+            recentIds.clear()
             shareUrls.clear()
         }
     }
@@ -2183,8 +2264,10 @@ class SoundCloudModule : CatalogSourceModule, ServiceIntegrationModule, ModuleId
         private const val MinReuploadTitle = 0.72f
         private val ReservedSoundCloudPaths = setOf("charts", "discover", "stream", "search", "you", "upload", "notifications", "messages", "settings")
         private val StopWords = setOf("the", "and", "a", "an")
+        private val ArtistSplitRegex = Regex("""\s*[,&/+]\s*|\s+(?:feat\.?|ft\.?|featuring|and)\s+""", RegexOption.IGNORE_CASE)
+        private val CompoundTitleRegex = Regex("""\s+[-–—]\s+|[|｜]""")
         private val VersionWords = listOf(
-            "remix", "rmx", "live", "acoustic", "instrumental", "karaoke", "sped up", "speed up", "slowed",
+            "remix", "rmx", "flip", "live", "acoustic", "instrumental", "karaoke", "sped up", "speed up", "slowed",
             "nightcore", "demo", "cover", "edit", "mix", "version", "unplugged", "orchestral", "piano",
             "acapella", "a cappella", "mashup", "reverb", "8d", "lofi", "lo-fi", "stripped", "commentary",
             "interview", "intro", "outro", "skit", "extended", "radio edit", "remake", "beat", "new jazz",

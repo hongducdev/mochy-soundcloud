@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+- Support stock Mochy API 4 with separate `SoundCloud` (account) and `SoundCloud Guest` (public playback) providers.
+- Bundle the official SoundCloud orange icon (`pack.json` `icon`) and give `SoundCloud Guest` a distinct monochrome cloud icon via `ModuleArt`.
+- Accept OAuth and Bearer authorization from declared HTTPS origins in Mochy API 4, include `api-v2.soundcloud.com` in `sessionOrigins`, and verify the profile before saving.
+- Preserve likes and playlist metadata independently of playback eligibility, and check the mixed likes feed when track likes fall short of the profile count.
+- Improve track matching: exclude unsolicited Flip versions, keep full core title in queries for compound ` - ` / `|` titles, fold Vietnamese `đ`/`Đ` → `d`, and match recent SoundCloud IDs across ±1s / missing duration with search fallback.
+- See README for account and discovery limitations on API 4.
+
 ## 1.0.0 (first standalone community pack)
 
 ### Added

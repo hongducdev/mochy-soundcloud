@@ -1,7 +1,7 @@
 package com.mochyy.mochymusic.module.soundcloud
 
 import com.mochyy.mochymusic.module.AccountState
-import com.mochyy.mochymusic.module.CatalogSourceModule
+import com.mochyy.mochymusic.module.SourceModule
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.HttpResponse
 import com.mochyy.mochymusic.module.ModuleHost
@@ -41,14 +41,21 @@ class SoundCloudContractTest {
     }
 
     @Test
-    fun advertisesGenericPlatformHooks() {
+    fun guestIsReadyWithoutAnAccount() {
+        val guest = SoundCloudGuestSource()
+        guest.attach(EmptyHost())
+        assertEquals(null, guest.signIn)
+        assertTrue(guest.accountState() is AccountState.SignedIn)
+        assertEquals("soundcloud_guest", guest.info.id)
+        assertFalse(guest.info.id == attached().info.id)
+    }
+
+    @Test
+    fun implementsApiFourSourceContract() {
         val module = attached()
-        assertTrue(module is CatalogSourceModule)
-        assertTrue(module.worksSignedOut)
-        assertEquals("AAC", module.catalogBadge)
-        assertTrue("https://soundcloud.com" in module.signIn.cookieOrigins)
-        assertTrue("https://secure.soundcloud.com" in module.signIn.cookieOrigins)
-        assertTrue("soundcloud.com" in module.linkHosts)
+        assertEquals(4, (module as SourceModule).info.apiVersion)
+        assertTrue("https://soundcloud.com" in module.signIn.origins)
+        assertTrue("https://secure.soundcloud.com" in module.signIn.origins)
         assertTrue(module.accountState() is AccountState.SignedOut)
     }
 

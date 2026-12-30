@@ -1,3 +1,5 @@
+> **API 4:** The draft posts below describe the proposed API 5 integration. Do not publish them for 1.0.1. See the [current compatibility notes](../../README.md#mochy-api-4-compatibility).
+
 # Mochy store publication kit
 
 Status: **prepared, not submitted**. Do not post or publish until the GitHub
@@ -46,9 +48,9 @@ still test the `.mochypck` through Settings -> Modules -> module packs
 - **Subcategory / row:** `stream` (plays songs)
 - **Module flairs:** `Stream`, `Account` (Vietnamese: `Phát`, `Tài khoản`)
 - **Capabilities:** audio, search, playlist, radio, account_sync, integration
-- **Module API:** 5 (requires Mochy with API 5 pack hooks)
+- **Module API:** 4
 - **Account:** not required for anonymous search/playback
-  (`requiresAccount: false`, `worksSignedOut: true`)
+  (`requiresAccount: false`, SoundCloud Guest)
 - **Enabled by default:** no (`enabledByDefault: false`; user turns it on after
   installing)
 - **Forum flairs:** do not claim `Player`, `Nav bar`, `Hi-Res`, `Must have` or

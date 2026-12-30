@@ -17,10 +17,9 @@ affiliated with, endorsed by, or sponsored by SoundCloud.
   count, playlists, liked tracks, listening history and recommendations needed
   for Mochy's existing account, Home, Import Sync and two-way sync screens.
 - **Sign-in:** SoundCloud's sign-in page runs in Mochy's existing WebView.
-  After approval, Mochy hands the pack the cookies from the exact approved
-  origins (`https://soundcloud.com` and `https://secure.soundcloud.com` for
-  this pack) while the page is open. The pack reads `oauth_token`,
-  `oauth_refresh_token` and `datadome` values and ignores other cookies.
+  API 4 forwards request headers and has no generic cookie handoff.
+  The account provider can process OAuth authorization and cookie headers
+  from SoundCloud, including oauth_token, oauth_refresh_token and datadome.
   The WebView page itself loads SoundCloud's site resources and may run
   SoundCloud/DataDome challenge scripts and set their cookies under Mochy's
   WebView policy.
@@ -56,9 +55,8 @@ host list and sandbox.
 - The pack does not bundle a web server, native library, advertising key or
   hardcoded user token. Never send tokens, cookies or credentials in issues,
   screenshots or logs.
-- Signing out clears the pack's stored tokens/profile/session cache and Mochy
-  clears the WebView cookies for the module's exact origins. Removing the pack
-  also removes its storage and revokes its recorded origin approval.
+- Signing out clears locally stored account data. Browser session cleanup
+  depends on the installed Mochy version.
 - Installing a community pack requires approval in Mochy's existing pack
   confirmation flow, which shows the requested hosts. Approval is bound to the
   pack id, the APK signer certificate digest and the exact host set; a different

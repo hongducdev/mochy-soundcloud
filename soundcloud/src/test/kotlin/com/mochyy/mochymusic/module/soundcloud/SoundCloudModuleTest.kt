@@ -508,6 +508,14 @@ class SoundCloudModuleTest {
     }
 
     @Test
+    fun `rejects an unsolicited flip of the original song`() {
+        val (module, _) = module { null }
+        val tracks = module.tracksIn("""{"collection":[{"id":123,"streamable":true,"title":"Sabrina Carpenter - Espresso (Phrva Flip)","user":{"username":"Phrva"},"duration":175000}]}""")!!
+        assertEquals(1, tracks.size)
+        assertTrue(module.rankedMatches(TrackQuery("Espresso", listOf("Sabrina Carpenter"), durationMs = 175000), tracks).isEmpty())
+    }
+
+    @Test
     fun `matches a reupload whose title names the queried artist`() = runBlocking {
         val (module, host) = module { request ->
             when {
@@ -600,6 +608,57 @@ class SoundCloudModuleTest {
             .firstOrNull { it.startsWith("$name=") }
             ?.substringAfter('=')
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+
+    @Test
+    fun `keeps full core title in search queries for compound titles with dash or pipe`() {
+        val (module, _) = module()
+        val queries = module.searchQueries(TrackQuery("Kris - Lã Thanh Huyền", listOf("CRCT")))
+        assertTrue(queries.contains("CRCT kris la thanh huyen"))
+        assertTrue(queries.contains("kris la thanh huyen"))
+    }
+
+    @Test
+    fun `folds Vietnamese d with stroke during reupload and artist matching`() {
+        val (module, _) = module { null }
+        val tracks = module.tracksIn(
+            """{"collection":[{"id":501,"streamable":true,"title":"Dua Nhau Di Tron - Den Vau","user":{"username":"reuploader"},"duration":230000}]}""",
+        )!!
+        val ranked = module.rankedMatches(TrackQuery("Đưa Nhau Đi Trốn", listOf("Đen Vâu"), durationMs = 230_000), tracks)
+        assertEquals(listOf("501"), ranked.map { it.track.catalog.id })
+    }
+
+    @Test
+    fun `falls back to search when a cached recent track id fails to fetch`() = runBlocking {
+        val (module, host) = module { request ->
+            when {
+                request.url.startsWith("https://api-v2.soundcloud.com/tracks/610000001") ->
+                    HttpResponse(404, ByteArray(0))
+                else -> null
+            }
+        }
+        val row = """{"id":610000001,"title":"Eastside","user":{"username":"benny blanco"},"duration":173900,"streamable":true,"policy":"ALLOW"}"""
+        val parsed = with(module) {
+            (kotlinx.serialization.json.Json.parseToJsonElement(row) as kotlinx.serialization.json.JsonObject)
+                .toIntegrationTrack(requirePlayable = false)
+        }
+        assertEquals("610000001", parsed?.id)
+
+        // Query with +1s rounded duration hits recentIds, gets 404 on /tracks/610000001, and falls back to search.
+        val found = module.resolve(
+            TrackQuery("Eastside", listOf("benny blanco, Halsey"), durationMs = 174_000),
+            emptyMap(),
+        ) as ResolveResult.Found
+        assertEquals("610000001", found.stream.matched.id)
+        assertTrue(host.requests.any { it.url.startsWith("https://api-v2.soundcloud.com/tracks/610000001") })
+        assertTrue(host.requests.any { it.url.startsWith("https://api-v2.soundcloud.com/search/tracks") })
+    }
+
+    @Test
+    fun `guest source exposes a distinct SoundCloud CDN icon and version 1_0_1`() {
+        val guest = SoundCloudGuestSource()
+        assertEquals("1.0.1", guest.info.version)
+        assertTrue(guest.icon.startsWith("https://a-v2.sndcdn.com/"))
+    }
 
     @Test
     fun `handles rate limiting with a clear error`() = runBlocking {

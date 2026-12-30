@@ -19,13 +19,13 @@ dependencyResolutionManagement {
 rootProject.name = "Mochy-SoundCloud"
 
 // Point this at a Mochy checkout (it provides modules:api, modules:bridge and modules:pack).
-// Pass -PmochyDir=/path/to/Mochy-Music/module-platform or set MOCHY_DIR.
+// Pass -PmochyDir=/path/to/Mochy-Music or set MOCHY_DIR.
 val mochyDirRaw = providers.gradleProperty("mochyDir").orNull
     ?: System.getenv("MOCHY_DIR")
-    ?: "../Mochy-Music/module-platform"
+    ?: if (file("modules/upstream/modules/api").isDirectory) "modules/upstream" else "../Mochy-Music"
 val mochyRoot = file(mochyDirRaw).let { if (it.isAbsolute) it else rootDir.resolve(mochyDirRaw) }.canonicalFile
 require(File(mochyRoot, "modules/api/build.gradle.kts").isFile) {
-    "Mochy checkout not found at $mochyRoot. Set -PmochyDir=/path/to/Mochy-Music/module-platform (or MOCHY_DIR)."
+    "Mochy checkout not found at $mochyRoot. Set -PmochyDir=/path/to/Mochy-Music (or MOCHY_DIR)."
 }
 
 listOf(":modules:api", ":modules:bridge", ":modules:pack").forEach { path ->

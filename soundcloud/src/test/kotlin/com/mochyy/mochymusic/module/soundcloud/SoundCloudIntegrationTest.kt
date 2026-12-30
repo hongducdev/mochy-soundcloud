@@ -1,5 +1,6 @@
 package com.mochyy.mochymusic.module.soundcloud
 
+import com.mochyy.mochymusic.module.TrackQuery
 import com.mochyy.mochymusic.module.AccountState
 import com.mochyy.mochymusic.module.HttpRequest
 import com.mochyy.mochymusic.module.HttpResponse
@@ -114,6 +115,26 @@ class SoundCloudIntegrationTest {
                 else -> null
             }
         }
+    }
+
+    @Test
+    fun `API 4 authorization is verified before saving the session`() = runBlocking {
+        val (module, host) = signedOut { request ->
+            if (request.url.startsWith("https://api-v2.soundcloud.com/me") &&
+                request.headers["Authorization"] == "OAuth $LegacyToken"
+            ) HttpResponse(200, resource("integration_me.json").toByteArray()) else null
+        }
+        val api = "https://api-v2.soundcloud.com"
+        assertTrue(api in module.signIn.sessionOrigins)
+        for (url in listOf("", "http://api-v2.soundcloud.com/me", "$api.evil.example/me", "$api:8443/me")) {
+            assertFalse(module.onSignInHeader("Authorization", "OAuth $LegacyToken", url))
+        }
+        assertFalse(module.onSignInHeader("Authorization", "Basic $LegacyToken", "$api/me"))
+        assertTrue(module.onSignInHeader("authorization", "Bearer $LegacyToken", "$api/me"))
+        assertTrue(module.onSignInHeader("Authorization", "OAuth $LegacyToken", "$api/me"))
+        assertNull(host.stored["oauth_token"])
+        assertEquals(AccountState.SignedIn("testuser"), module.verifyAccount())
+        assertEquals(LegacyToken, host.stored["oauth_token"])
     }
 
     @Test
@@ -413,6 +434,39 @@ class SoundCloudIntegrationTest {
     }
 
     @Test
+    fun `library track keeps its SoundCloud identity when API 4 strips the service id`() = runBlocking {
+        val (module, host) = signedIn { request ->
+            when {
+                "/track_likes?" in request.url -> HttpResponse(200, resource("integration_track_likes.json").toByteArray())
+                "/tracks/610000001?" in request.url -> HttpResponse(200, resource("integration_track_610.json").toByteArray())
+                "/media/soundcloud:tracks:610000001/" in request.url ->
+                    HttpResponse(200, """{"url":"https://playback.media-streaming.soundcloud.cloud/test/playlist.m3u8"}""".toByteArray())
+                else -> null
+            }
+        }
+        val row = module.playlistTracks(module.playlists(1).first()).first()
+        val query = TrackQuery(row.title, listOf("benny blanco", "Halsey", "Khalid"), durationMs = row.durationMs)
+        val result = module.resolve(query, emptyMap()) as com.mochyy.mochymusic.module.ResolveResult.Found
+        assertEquals("610000001", result.stream.matched.id)
+        assertEquals("SoundCloud", result.stream.sourceLabel)
+        assertTrue(host.requests.any { "/tracks/610000001?" in it.url })
+        assertFalse(host.requests.any { "/search/tracks" in it.url })
+    }
+
+    @Test
+    fun `mixed likes fill missing tracks without duplicates or playlist ids`() = runBlocking {
+        val (module, _) = signedIn { request ->
+            val rows = when {
+                "/track_likes?" in request.url -> """[{"track":{"id":1,"title":"One"}}]"""
+                "/likes?" in request.url -> """[{"playlist":{"id":77}},{"track":{"id":1,"title":"One"}},{"track":{"id":2,"title":"Two"}}]"""
+                else -> return@signedIn null
+            }
+            HttpResponse(200, """{"collection":$rows}""".toByteArray())
+        }
+        assertEquals(listOf("1", "2"), module.playlistTracks(module.playlists(1).first()).map { it.id })
+    }
+
+    @Test
     fun `liked tracks pagination follows cursor next_href instead of numeric offset`() = runBlocking {
         val (module, host) = signedIn { request ->
             when {
@@ -470,7 +524,7 @@ class SoundCloudIntegrationTest {
         assertTrue(playlists[1].isEditable)
 
         val liked = module.playlistTracks(likedPlaylist)
-        assertEquals(listOf("610000001", "550305384"), liked.map { it.id })
+        assertEquals(listOf("610000001", "550305384", "470261487"), liked.map { it.id })
         assertEquals(Instant.parse("2026-12-01T10:00:00Z").toEpochMilli(), liked[0].addedAtMs)
         assertEquals("Eastside (disco lines flip)", liked[1].title)
         assertEquals("MugaTunes", liked[1].artist)
@@ -538,7 +592,7 @@ class SoundCloudIntegrationTest {
         assertEquals("https://soundcloud.com/testuser/sets/chill", playlists[1].shareUrl)
 
         val tracks = module.playlistTracks(playlists[1])
-        assertEquals(listOf("610000001", "550305384"), tracks.map { it.id })
+        assertEquals(listOf("610000001", "550305384", "470261487"), tracks.map { it.id })
         assertTrue(host.requests.any { it.url.contains("/playlists/9001?") && "representation=full" in it.url })
         assertTrue(host.requests.any { it.url.startsWith("https://api-v2.soundcloud.com/tracks?ids=550305384") })
 
